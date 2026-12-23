@@ -1,5 +1,6 @@
-import { useState, useRef } from "react"
-import { AnimatePresence, motion } from "framer-motion"
+import { useState, useRef, useCallback, useMemo, useLayoutEffect } from "react"
+import HTMLFlipBook from "react-pageflip"
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import {
   ArrowLeft,
   ArrowRight,
@@ -173,23 +174,97 @@ const skillGroups = [
   },
 ]
 
+// The fixed page size equals the available host size, forcing one visible
+// page even on widescreen displays. Recreate the engine only on host resize.
+function JournalDeck({ bookRef, currentPage, onFlip, reducedMotion, children }) {
+  const hostRef = useRef(null)
+  const [size, setSize] = useState(null)
+
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const measure = () => {
+      const width = Math.floor(host.clientWidth)
+      const height = Math.floor(host.clientHeight)
+      if (width < 1 || height < 1) return
+      setSize(previous => previous?.width === width && previous?.height === height
+        ? previous : { width, height })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <div className="flipbook-host" ref={hostRef}>
+      {size && (
+        <HTMLFlipBook
+          key={`${size.width}x${size.height}`}
+          ref={bookRef}
+          width={size.width}
+          height={size.height}
+          size="fixed"
+          autoSize={false}
+          usePortrait={true}
+          startPage={currentPage}
+          showCover={false}
+          drawShadow={true}
+          maxShadowOpacity={0.36}
+          flippingTime={reducedMotion ? 1 : 1250}
+          useMouseEvents={false}
+          showPageCorners={false}
+          disableFlipByClick={false}
+          mobileScrollSupport={false}
+          clickEventForward={true}
+          renderOnlyPageLengthChange={true}
+          onFlip={onFlip}
+          className="journal-flipbook"
+          style={{ width: size.width, height: size.height }}
+        >
+          {children}
+        </HTMLFlipBook>
+      )}
+    </div>
+  )
+}
+
 function Diary() {
   const [isOpen, setIsOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState(0)
 
-  const goToPage = (page) => {
-    setCurrentPage(Math.max(0, Math.min(page, pages.length - 1)))
-  }
+  const bookRef = useRef(null)
+  const reducedMotion = useReducedMotion()
+  const pointerStart = useRef(null)
 
-  const nextPage = () => {
-    setCurrentPage((page) => Math.min(page + 1, pages.length - 1))
-  }
+  const goToPage = useCallback((page) => {
+    const engine = bookRef.current?.pageFlip()
+    if (!engine || engine.getState() !== "read") return
+    const from = engine.getCurrentPageIndex()
+    const target = Math.max(0, Math.min(page, pages.length - 1))
+    if (target === from) return
 
-  const previousPage = () => {
-    setCurrentPage((page) => Math.max(page - 1, 0))
-  }
+    // Large jumps in the index should be immediate, not a long series of flips.
+    if (reducedMotion || Math.abs(target - from) > 1) {
+      engine.turnToPage(target)
+    } else if (target > from) {
+      engine.flipNext("top")
+    } else {
+      engine.flipPrev("top")
+    }
+  }, [reducedMotion])
 
-  const activePage = pages[currentPage]
+  const handlePageClick = useCallback((event, index) => {
+    if (event.target.closest("a, button, input, select, textarea, label, [role='button'], .page-navigation")) return
+    if (window.getSelection()?.toString()) return
+    const start = pointerStart.current
+    if (!start || start.scrolled || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) return
+    goToPage(index + 1)
+  }, [goToPage])
+
+  const handleFlip = useCallback((event) => {
+    setCurrentPage(event.data)
+  }, [])
 
   const indexItems = pages.map((page, index) => ({
     label: page.label,
@@ -224,119 +299,23 @@ function Diary() {
     if (audioRef.current) audioRef.current.volume = value
   }
 
-  return (
-    <main className="diary-background">
-      <div className="ambient ambient-one" />
-      <div className="ambient ambient-two" />
-      <div className="ambient ambient-three" />
-
-      <div className="diary-layout">
-        {isOpen && (
-          <motion.aside
-            className="diary-index"
-            initial={{ opacity: 0, x: -25 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.45 }}
-          >
-            <div className="index-heading">
-              <Bookmark size={17} strokeWidth={1.6} />
-              <span>INDEX</span>
-            </div>
-
-            <p className="index-subtitle">A guide to these pages</p>
-
-            <nav className="index-list">
-              {indexItems.map((item) => (
-                <button
-                  key={item.label}
-                  className={`index-link ${item.subItem ? "index-subitem" : ""} ${
-                    currentPage === item.page ? "active" : ""
-                  }`}
-                  onClick={() => goToPage(item.page)}
-                >
-                  <span>{item.label}</span>
-                  {currentPage === item.page && (
-                    <span className="index-active-dot" />
-                  )}
-                </button>
-              ))}
-            </nav>
-
-            <div className="index-footer">TRIVENI JADHAV · PORTFOLIO</div>
-          </motion.aside>
-        )}
-
-        <section className={`diary-book ${isOpen ? "book-open" : "book-closed"}`}>
-          <div className="book-spine" />
-
-          <AnimatePresence mode="wait">
-            {!isOpen ? (
-              <motion.div
-                key="cover"
-                className="diary-cover"
-                initial={{ rotateY: 0 }}
-                exit={{
-                  rotateY: -105,
-                  opacity: 0,
-                  x: -80,
-                  transition: { duration: 0.75, ease: [0.7, 0, 0.3, 1] },
-                }}
-              >
-                <div className="cover-border">
-                  <div className="cover-top">
-                    <Feather size={22} strokeWidth={1.3} />
-                    <span>A PERSONAL COLLECTION</span>
-                  </div>
-
-                  <div className="cover-center">
-                    <p className="cover-eyebrow">A collection of</p>
-                    <h1>Ideas &amp;</h1>
-                    <h1>Experiences</h1>
-                    <div className="cover-divider">
-                      <span />
-                      <BookOpen size={18} />
-                      <span />
-                    </div>
-                    <p className="cover-name">Triveni Jadhav</p>
-                  </div>
-
-                  <div className="cover-bottom">
-                    <span>COMPUTER ENGINEERING</span>
-                    <span>EST. 2026</span>
-                  </div>
-                </div>
-
-                <button
-                  className="open-diary-button"
-                  onClick={() => setIsOpen(true)}
-                >
-                  Explore my world
-                  <ArrowRight size={17} />
-                </button>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="pages"
-                className="diary-pages"
-                initial={{ opacity: 0, rotateY: 12, x: 50 }}
-                animate={{ opacity: 1, rotateY: 0, x: 0 }}
-                transition={{ duration: 0.65, ease: "easeOut" }}
-              >
-                <div className="page-paper">
+  const sheets = useMemo(() => pages.map((activePage, index) => (
+    <div key={index} className="flip-sheet" data-density="soft">
+      <div
+        className={`page-paper ${index < pages.length - 1 ? "page-turnable" : ""}`}
+        onPointerDown={(event) => {
+          pointerStart.current = { x: event.clientX, y: event.clientY, scrolled: false }
+        }}
+        onPointerCancel={() => { pointerStart.current = null }}
+        onScrollCapture={() => { if (pointerStart.current) pointerStart.current.scrolled = true }}
+        onClick={(event) => handlePageClick(event, index)}
+      >
                   <div className="page-top">
                     <span>TRIVENI JADHAV</span>
                     <span>MY PORTFOLIO</span>
                   </div>
 
-                  <AnimatePresence mode="wait">
-                    <motion.article
-                      key={currentPage}
-                      className="first-page"
-                      initial={{ opacity: 0, x: 18 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -18 }}
-                      transition={{ duration: 0.25 }}
-                    >
+                  <article className="first-page">
                       <div className="page-content">
                         {activePage.type === "intro" && (
                           <div className="intro-page">
@@ -349,7 +328,7 @@ function Diary() {
                             </p>
                             <div className="intro-rule" />
                             <p className="page-paragraph">
-                              Hey, I'm Triveni — a final-year Computer Engineering
+                              Hey, I'm Triveni, a final-year Computer Engineering
                               student at AISSMS College of Engineering, Pune.
                               I enjoy exploring technology and turning ideas into
                               working projects.
@@ -539,13 +518,12 @@ function Diary() {
                           </div>
                         )}
                       </div>
-                    </motion.article>
-                  </AnimatePresence>
+                  </article>
 
                   <div className="page-navigation">
                     <button
-                      onClick={previousPage}
-                      disabled={currentPage === 0}
+                      onClick={() => goToPage(index - 1)}
+                      disabled={index === 0}
                       aria-label="Previous page"
                     >
                       <ArrowLeft size={16} />
@@ -553,13 +531,13 @@ function Diary() {
                     </button>
 
                     <span className="page-counter">
-                      {String(currentPage + 1).padStart(2, "0")} /{" "}
+                      {String(index + 1).padStart(2, "0")} /{" "}
                       {String(pages.length).padStart(2, "0")}
                     </span>
 
                     <button
-                      onClick={nextPage}
-                      disabled={currentPage === pages.length - 1}
+                      onClick={() => goToPage(index + 1)}
+                      disabled={index === pages.length - 1}
                       aria-label="Next page"
                     >
                       <span>Next</span>
@@ -569,9 +547,136 @@ function Diary() {
 
                   <div className="page-bottom">
                     <span>PERSONAL PORTFOLIO</span>
-                    <span>{String(currentPage + 1).padStart(2, "0")}</span>
+                    <span>{String(index + 1).padStart(2, "0")}</span>
+                  </div>
+      </div>
+    </div>
+  )), [goToPage, handlePageClick])
+
+  return (
+    <main className="diary-background">
+      <div className="tech-background" aria-hidden="true">
+        {["top-left", "bottom-right", "top-right", "bottom-left"].map((corner) => (
+          <svg key={corner} className={`circuit circuit-${corner}`} viewBox="0 0 320 250" fill="none">
+            <g stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round">
+              <path d="M0 24 H86 L120 58 H220 L252 90 H290" />
+              <path d="M0 44 H65 L99 78 H185 L220 113" />
+              <path d="M0 92 H42 L80 130 H145 L176 161 H245" />
+              <path d="M0 112 H28 L66 150 H112 L145 183" />
+              <path d="M30 0 V15 L65 50" />
+              <path d="M0 192 H50 L80 222 H130" />
+              {[[290,90],[220,113],[245,161],[145,183],[65,50],[130,222]].map(([x,y]) => (
+                <circle key={`${x}-${y}`} cx={x} cy={y} r="3.5" fill="#eae4d8" />
+              ))}
+            </g>
+          </svg>
+        ))}
+      </div>
+
+      <div className="diary-layout">
+        {isOpen && (
+          <motion.aside
+            className="diary-index"
+            initial={{ opacity: 0, x: -25 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.45 }}
+          >
+            <div className="index-heading">
+              <Bookmark size={17} strokeWidth={1.6} />
+              <span>INDEX</span>
+            </div>
+
+            <p className="index-subtitle">A guide to these pages</p>
+
+            <nav className="index-list">
+              {indexItems.map((item) => (
+                <button
+                  key={item.label}
+                  className={`index-link ${item.subItem ? "index-subitem" : ""} ${
+                    currentPage === item.page ? "active" : ""
+                  }`}
+                  onClick={() => goToPage(item.page)}
+                >
+                  <span>{item.label}</span>
+                  {currentPage === item.page && (
+                    <span className="index-active-dot" />
+                  )}
+                </button>
+              ))}
+            </nav>
+
+            <div className="index-footer">TRIVENI JADHAV · PORTFOLIO</div>
+          </motion.aside>
+        )}
+
+        <section
+          className={`diary-book ${isOpen ? "book-open" : "book-closed"}`}
+          onClickCapture={() => {
+            if (!isOpen) {
+              setIsOpen(true)
+            }
+          }}
+        >
+          <div className="book-spine" />
+
+          <AnimatePresence mode="wait">
+            {!isOpen ? (
+              <motion.div
+                key="cover"
+                className="diary-cover"
+                onClick={() => setIsOpen(true)}
+                initial={{ rotateY: 0 }}
+                exit={{
+                  rotateY: -105,
+                  opacity: 0,
+                  x: -80,
+                  transition: { duration: 0.75, ease: [0.7, 0, 0.3, 1] },
+                }}
+              >
+                <div className="cover-border">
+                  <div className="cover-top">
+                    <Feather size={22} strokeWidth={1.3} />
+                    <span>A PERSONAL COLLECTION</span>
+                  </div>
+
+                  <div className="cover-center">
+                    <p className="cover-eyebrow">A collection of</p>
+                    <h1>Ideas &amp;</h1>
+                    <h1>Experiences</h1>
+                    <div className="cover-divider">
+                      <span />
+                      <BookOpen size={18} />
+                      <span />
+                    </div>
+                    <p className="cover-name">Triveni Jadhav</p>
+                  </div>
+
+                  <div className="cover-bottom">
+                    <span>COMPUTER ENGINEERING</span>
+                    <span>EST. 2026</span>
                   </div>
                 </div>
+
+                <button
+                  className="open-diary-button"
+                  onClick={() => setIsOpen(true)}
+                >
+                  Explore my world
+                  <ArrowRight size={17} />
+                </button>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="pages"
+                className="diary-pages"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.3 }}
+              >
+                <JournalDeck bookRef={bookRef} currentPage={currentPage}
+                  onFlip={handleFlip} reducedMotion={reducedMotion}>
+                  {sheets}
+                </JournalDeck>
               </motion.div>
             )}
           </AnimatePresence>
