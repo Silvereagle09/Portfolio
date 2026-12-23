@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useMemo, useLayoutEffect } from "react"
 import HTMLFlipBook from "react-pageflip"
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "framer-motion"
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,6 +26,20 @@ const projects = [
       "Created a React dashboard to display event statistics and security alerts.",
     ],
     technologies: ["Python", "FastAPI", "MySQL", "React", "Vite"],
+  },
+  {
+    name: "LUNA-IRIS",
+    category: "Research Project",
+    description:
+      "A lunar image registration research project focused on exploring and evaluating feature-matching approaches for aligning lunar images.",
+    details: [
+      "Worked as part of a four-member project team.",
+      "Explored algorithms including Efficient LoFTR, RoMa v2 and PWIFT.",
+      "Focused on testing and comparing individual algorithms during the initial research stage.",
+      "Evaluated approaches using measures such as matching accuracy, RMSE and execution time.",
+      "The work is currently focused on algorithm evaluation rather than a completed combined system.",
+    ],
+    technologies: ["Computer Vision", "Python", "Efficient LoFTR", "RoMa v2", "PWIFT"],
   },
   {
     name: "Emoji Mosaic Generator",
@@ -69,20 +83,6 @@ const projects = [
     technologies: ["AI", "API Integration", "Clipdrop", "Segmind"],
   },
   {
-    name: "LUNA-IRIS",
-    category: "Research Project",
-    description:
-      "A lunar image registration research project focused on exploring and evaluating feature-matching approaches for aligning lunar images.",
-    details: [
-      "Worked as part of a four-member project team.",
-      "Explored algorithms including Efficient LoFTR, RoMa v2 and PWIFT.",
-      "Focused on testing and comparing individual algorithms during the initial research stage.",
-      "Evaluated approaches using measures such as matching accuracy, RMSE and execution time.",
-      "The work is currently focused on algorithm evaluation rather than a completed combined system.",
-    ],
-    technologies: ["Computer Vision", "Python", "Efficient LoFTR", "RoMa v2", "PWIFT"],
-  },
-  {
     name: "Campus Connect",
     category: "Web Development",
     description:
@@ -108,14 +108,14 @@ const projects = [
     technologies: ["HTML", "CSS", "JavaScript"],
   },
   {
-    name: "Algorand / Pera Wallet Build",
+    name: "Algorand Testnet Demo",
     category: "Blockchain",
     description:
-      "A blockchain-focused project developed as part of Build with Bharat at NIT Delhi, with participation in the x402 track.",
+      "A testnet transaction demo developed during Build with Bharat at NIT Delhi, using Algorand and Pera Wallet.",
     details: [
-      "Explored the Algorand ecosystem and Pera Wallet integration.",
-      "Worked on a blockchain-based project concept as part of the event.",
-      "Participated in the Round 2 stage of the Build with Bharat initiative.",
+      "Used Pera Wallet to interact with the Algorand testnet.",
+      "Demonstrated blockchain transactions on the testnet without using real funds.",
+      "Advanced to Round 2 of Build with Bharat.",
     ],
     technologies: ["Algorand", "Pera Wallet", "Blockchain"],
   },
@@ -131,6 +131,11 @@ const pages = [
     type: "education",
     label: "Education",
     title: "My education",
+  },
+  {
+    type: "experience",
+    label: "Experience",
+    title: "Internship experience",
   },
   {
     type: "skills",
@@ -169,8 +174,12 @@ const skillGroups = [
     items: ["Artificial Intelligence", "Machine Learning", "Data Science", "PyTorch"],
   },
   {
+    heading: "Databases",
+    items: ["MySQL"],
+  },
+  {
     heading: "Other Interests",
-    items: ["Cybersecurity", "Database Management", "Problem Solving", "DSA"],
+    items: ["Cybersecurity", "Problem Solving", "DSA"],
   },
 ]
 
@@ -200,7 +209,7 @@ function JournalDeck({ bookRef, currentPage, onFlip, reducedMotion, children }) 
     <div className="flipbook-host" ref={hostRef}>
       {size && (
         <HTMLFlipBook
-          key={`${size.width}x${size.height}`}
+          key={`${size.width}x${size.height}-${Boolean(reducedMotion)}`}
           ref={bookRef}
           width={size.width}
           height={size.height}
@@ -229,9 +238,19 @@ function JournalDeck({ bookRef, currentPage, onFlip, reducedMotion, children }) 
   )
 }
 
+const isInteractive = (target) => Boolean(
+  target.closest("a, button, input, select, textarea, label, [role='button'], .page-navigation")
+)
+
 function Diary() {
   const [isOpen, setIsOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState(0)
+  const [contentsOpen, setContentsOpen] = useState(false)
+  const contentsButtonRef = useRef(null)
+  const isIOS = typeof navigator !== "undefined" && (
+    /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  )
 
   const bookRef = useRef(null)
   const reducedMotion = useReducedMotion()
@@ -254,10 +273,35 @@ function Diary() {
     }
   }, [reducedMotion])
 
-  const handlePageClick = useCallback((event, index) => {
-    if (event.target.closest("a, button, input, select, textarea, label, [role='button'], .page-navigation")) return
-    if (window.getSelection()?.toString()) return
+  const handlePointerDown = useCallback((event) => {
+    if (!event.isPrimary || event.button !== 0 || isInteractive(event.target)) {
+      pointerStart.current = null
+      return
+    }
+    pointerStart.current = {
+      x: event.clientX, y: event.clientY, id: event.pointerId,
+      type: event.pointerType, scrolled: false,
+    }
+  }, [])
+
+  const handlePointerUp = useCallback((event, index) => {
     const start = pointerStart.current
+    if (!start || start.id !== event.pointerId || start.type !== "touch" || start.scrolled) return
+    const dx = event.clientX - start.x
+    const dy = event.clientY - start.y
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      // Consume the gesture so the synthetic click cannot turn another page.
+      pointerStart.current = null
+      if (!isInteractive(event.target) && !window.getSelection()?.toString()) {
+        goToPage(index + (dx < 0 ? 1 : -1))
+      }
+    }
+  }, [goToPage])
+
+  const handlePageClick = useCallback((event, index) => {
+    const start = pointerStart.current
+    pointerStart.current = null
+    if (isInteractive(event.target) || window.getSelection()?.toString()) return
     if (!start || start.scrolled || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) return
     goToPage(index + 1)
   }, [goToPage])
@@ -284,7 +328,7 @@ function Diary() {
       audio.pause()
       return
     }
-    audio.volume = volume
+    if (!isIOS) audio.volume = volume
     setAudioError("")
     try {
       await audio.play()
@@ -296,16 +340,15 @@ function Diary() {
   const changeVolume = (event) => {
     const value = Number(event.target.value)
     setVolume(value)
-    if (audioRef.current) audioRef.current.volume = value
+    if (audioRef.current && !isIOS) audioRef.current.volume = value
   }
 
   const sheets = useMemo(() => pages.map((activePage, index) => (
     <div key={index} className="flip-sheet" data-density="soft">
       <div
         className={`page-paper ${index < pages.length - 1 ? "page-turnable" : ""}`}
-        onPointerDown={(event) => {
-          pointerStart.current = { x: event.clientX, y: event.clientY, scrolled: false }
-        }}
+        onPointerDown={handlePointerDown}
+        onPointerUp={(event) => handlePointerUp(event, index)}
         onPointerCancel={() => { pointerStart.current = null }}
         onScrollCapture={() => { if (pointerStart.current) pointerStart.current.scrolled = true }}
         onClick={(event) => handlePageClick(event, index)}
@@ -316,7 +359,7 @@ function Diary() {
                   </div>
 
                   <article className="first-page">
-                      <div className="page-content">
+                      <div className="page-content" tabIndex={0} aria-label={activePage.title}>
                         {activePage.type === "intro" && (
                           <div className="intro-page">
                             <p className="handwritten">A little about me...</p>
@@ -384,6 +427,27 @@ function Diary() {
                           </div>
                         )}
 
+                        {activePage.type === "experience" && (
+                          <div className="standard-page">
+                            <h1 className="page-heading">Experience</h1>
+                            <div className="education-card experience-card">
+                              <span className="education-label">OCT – NOV 2025</span>
+                              <h2>AI &amp; Data Analytics Intern</h2>
+                              <p className="education-degree">AICTE · Shell · Edunet Foundation</p>
+                              <p className="education-detail">Skills4Future internship</p>
+                              <div className="education-divider" />
+                              <ul className="project-details-list">
+                                <li>Fine-tuned the Whisper base model for speech-to-text transcription.</li>
+                                <li>Prepared speech and transcription data for model training.</li>
+                                <li>Developed a Flask API to serve the model and worked on real-time microphone transcription.</li>
+                              </ul>
+                              <div className="project-tech experience-tech">
+                                {["Python", "Whisper", "Flask", "Speech Recognition"].map(tech => <span key={tech}>{tech}</span>)}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
                         {activePage.type === "skills" && (
                           <div className="standard-page">
                             <p className="handwritten">Tools in my toolkit</p>
@@ -440,6 +504,13 @@ function Diary() {
                             <h1 className="page-heading project-heading">
                               {activePage.project.name}
                             </h1>
+                            <h3 className="detail-heading">Tech stack</h3>
+                            <div className="project-tech">
+                              {activePage.project.technologies.map((tech) => (
+                                <span key={tech}>{tech}</span>
+                              ))}
+                            </div>
+
                             <p className="page-paragraph project-description">
                               {activePage.project.description}
                             </p>
@@ -451,12 +522,6 @@ function Diary() {
                               ))}
                             </ul>
 
-                            <h3 className="detail-heading">Technologies</h3>
-                            <div className="project-tech">
-                              {activePage.project.technologies.map((tech) => (
-                                <span key={tech}>{tech}</span>
-                              ))}
-                            </div>
                           </div>
                         )}
 
@@ -551,7 +616,7 @@ function Diary() {
                   </div>
       </div>
     </div>
-  )), [goToPage, handlePageClick])
+  )), [goToPage, handlePageClick, handlePointerDown, handlePointerUp])
 
   return (
     <main className="diary-background">
@@ -575,11 +640,25 @@ function Diary() {
 
       <div className="diary-layout">
         {isOpen && (
+          <button type="button" ref={contentsButtonRef} className="contents-toggle"
+            aria-expanded={contentsOpen} aria-controls="journal-contents"
+            onClick={() => setContentsOpen(open => !open)}>
+            <Bookmark size={17} /> {contentsOpen ? "Close contents" : "Contents"}
+          </button>
+        )}
+        {isOpen && (
           <motion.aside
-            className="diary-index"
-            initial={{ opacity: 0, x: -25 }}
+            id="journal-contents"
+            className={`diary-index ${contentsOpen ? "contents-open" : ""}`}
+            initial={{ opacity: 0, x: reducedMotion ? 0 : -25 }}
             animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.45 }}
+            transition={{ duration: reducedMotion ? 0 : 0.45 }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && contentsOpen) {
+                setContentsOpen(false)
+                contentsButtonRef.current?.focus()
+              }
+            }}
           >
             <div className="index-heading">
               <Bookmark size={17} strokeWidth={1.6} />
@@ -595,7 +674,12 @@ function Diary() {
                   className={`index-link ${item.subItem ? "index-subitem" : ""} ${
                     currentPage === item.page ? "active" : ""
                   }`}
-                  onClick={() => goToPage(item.page)}
+                  aria-current={currentPage === item.page ? "page" : undefined}
+                  onClick={() => {
+                    goToPage(item.page)
+                    if (contentsOpen) contentsButtonRef.current?.focus()
+                    setContentsOpen(false)
+                  }}
                 >
                   <span>{item.label}</span>
                   {currentPage === item.page && (
@@ -609,14 +693,8 @@ function Diary() {
           </motion.aside>
         )}
 
-        <section
-          className={`diary-book ${isOpen ? "book-open" : "book-closed"}`}
-          onClickCapture={() => {
-            if (!isOpen) {
-              setIsOpen(true)
-            }
-          }}
-        >
+        <section className={`diary-book ${isOpen ? "book-open" : "book-closed"}`}
+          onClickCapture={() => { if (!isOpen) setIsOpen(true) }}>
           <div className="book-spine" />
 
           <AnimatePresence mode="wait">
@@ -624,9 +702,8 @@ function Diary() {
               <motion.div
                 key="cover"
                 className="diary-cover"
-                onClick={() => setIsOpen(true)}
                 initial={{ rotateY: 0 }}
-                exit={{
+                exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : {
                   rotateY: -105,
                   opacity: 0,
                   x: -80,
@@ -659,7 +736,7 @@ function Diary() {
 
                 <button
                   className="open-diary-button"
-                  onClick={() => setIsOpen(true)}
+                  type="button"
                 >
                   Explore my world
                   <ArrowRight size={17} />
@@ -671,7 +748,7 @@ function Diary() {
                 className="diary-pages"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                transition={{ duration: 0.3 }}
+                transition={{ duration: reducedMotion ? 0 : 0.3 }}
               >
                 <JournalDeck bookRef={bookRef} currentPage={currentPage}
                   onFlip={handleFlip} reducedMotion={reducedMotion}>
@@ -689,6 +766,7 @@ function Diary() {
           onClick={() => {
             setIsOpen(false)
             setCurrentPage(0)
+            setContentsOpen(false)
           }}
         >
           <BookOpen size={15} />
@@ -716,8 +794,10 @@ function Diary() {
         <div className="music-info">
           <strong>Quiet melodies</strong>
           <small>{isPlaying ? "Soft piano · Playing" : "Soft piano · Paused"}</small>
-          <input type="range" min="0" max="1" step="0.01"
-            value={volume} onChange={changeVolume} aria-label="Music volume" />
+          {!isIOS && (
+            <input type="range" min="0" max="1" step="0.01"
+              value={volume} onChange={changeVolume} aria-label="Music volume" />
+          )}
           {audioError && <small role="status">{audioError}</small>}
         </div>
       </aside>
@@ -730,4 +810,6 @@ function Diary() {
   )
 }
 
-export default Diary
+export default function PortfolioDiary() {
+  return <MotionConfig reducedMotion="user"><Diary /></MotionConfig>
+}
